@@ -116,4 +116,63 @@ describe("noSandbox", () => {
       await expect(handle.close()).resolves.toBeUndefined();
     });
   });
+
+  describe("allowAfk", () => {
+    it("returns a bind-mount provider so run()/createSandbox() accept it", () => {
+      const provider = noSandbox({ allowAfk: true });
+      expect(provider.tag).toBe("bind-mount");
+      expect(provider.name).toBe("no-sandbox");
+      expect(provider.sandboxHomedir).toBeUndefined();
+    });
+
+    it("merges env from options in AFK mode", () => {
+      const provider = noSandbox({ allowAfk: true, env: { FOO: "bar" } });
+      expect(provider.env).toEqual({ FOO: "bar" });
+    });
+
+    it("AFK handle exposes copyFileIn and copyFileOut", async () => {
+      const { mkdtemp, writeFile, readFile, rm } =
+        await import("node:fs/promises");
+      const { tmpdir } = await import("node:os");
+      const { join } = await import("node:path");
+
+      const dir = await mkdtemp(join(tmpdir(), "no-sandbox-afk-"));
+      try {
+        const src = join(dir, "src.txt");
+        const dest = join(dir, "nested", "dest.txt");
+        await writeFile(src, "hello afk");
+
+        const provider = noSandbox({ allowAfk: true });
+        const handle = await provider.create({
+          worktreePath: dir,
+          hostRepoPath: dir,
+          mounts: [],
+          env: {},
+        });
+
+        await handle.copyFileIn(src, dest);
+        expect(await readFile(dest, "utf8")).toBe("hello afk");
+
+        const out = join(dir, "out", "out.txt");
+        await handle.copyFileOut(src, out);
+        expect(await readFile(out, "utf8")).toBe("hello afk");
+      } finally {
+        await rm(dir, { recursive: true, force: true });
+      }
+    });
+
+    it("AFK handle exec runs commands on the host", async () => {
+      const provider = noSandbox({ allowAfk: true });
+      const handle = await provider.create({
+        worktreePath: process.cwd(),
+        hostRepoPath: process.cwd(),
+        mounts: [],
+        env: {},
+      });
+
+      const result = await handle.exec('echo "afk hello"');
+      expect(result.stdout).toContain("afk hello");
+      expect(result.exitCode).toBe(0);
+    });
+  });
 });
